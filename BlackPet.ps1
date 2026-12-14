@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 # =============================================================================
-# 小黑桌寵 V1.0.2 - 小黑, a black Taiwanese dog desktop pet
+# 小黑桌寵 V1.1.0 - 小黑, a black Taiwanese dog desktop pet
 #   小黑 is a shy, sleepy and cuddly black Taiwanese mixed-breed dog who lives on the desktop.
 #   PowerShell 5.1 + Windows Forms, all in this one file; START_Black.cmd starts it.
 #   Safety:
@@ -19,7 +19,7 @@
 # =============================================================================
 param([string]$UpdateMode = '', [string]$UpdateDir = '', [int]$WaitPid = 0)
 $ErrorActionPreference = 'Stop'
-$script:appVersion = 'V1.0.2'
+$script:appVersion = 'V1.1.0'
 $script:appTitle = '小黑桌寵 ' + $script:appVersion
 
 # =============================================================================
@@ -305,6 +305,19 @@ $script:flingSlideSpeed = 6.0     # slower than this: skidding to a stop (slide_
 $script:flingStopSpeed = 1.2
 $script:flingFriction = 0.88      # part of the speed kept per tick while flying
 $script:flingBounce = 0.55        # part of the speed kept when bouncing off the edge of the screen
+# 餵肉乾 (V1.1.0).
+$script:jerkyFullCount = 3        # 吃太多會飽: 3 jerky within 10 minutes and he is full for a while
+$script:jerkyFullMinutes = 10
+$script:jerkyHoldTicks = 1500     # about a minute and a half with the jerky in your hand: put away
+$script:jerkyWidth = 96.0 / 768.0 # the flying jerky is as wide as the jerky in the pictures
+# In the 768 pictures (facing right): his mouth in beg_take, the jerky picked up in jerky_00 (middle, lower edge);
+# the lower end of the jerky in pics\hand_jerky.png, as parts of the hand picture from its middle.
+$script:jerkyMouthX = 521.0 / 768.0
+$script:jerkyMouthY = 312.0 / 768.0
+$script:jerkyGroundX = 613.0 / 768.0
+$script:jerkyGroundBottom = 683.0 / 768.0
+$script:jerkyTipX = -0.14
+$script:jerkyTipY = 0.49
 
 # Where 小黑's body is in every 768 x 768 picture, as parts of the window (paws on y = 674).
 $script:footLine = 674.0 / 768.0
@@ -320,7 +333,7 @@ $script:sizeChoices = @(130, 180, 250, 320, 410)
 # Pictures: pics\<name>.png, 768 x 768, alpha 0 or 255, facing right (mirrored when he faces left).
 # A missing picture is shown as the first one of its list that is there (checked again every 30 s while
 # pictures are missing, for example while OneDrive is still syncing them).
-# Walking (8 pictures) and running (4 pictures) are used only when all pictures of the cycle are there.
+# Walking (24 pictures) and running (16 pictures) are used only when all pictures of the cycle are there.
 # -----------------------------------------------------------------------------
 $script:frameChainBase = [ordered]@{
     'stand_00'     = @('stand_00')
@@ -350,6 +363,20 @@ $script:frameChainBase = [ordered]@{
     'drag_01'      = @('drag_01', 'drag_00', 'walk_01', 'stand_00')
     'drag_02'      = @('drag_02', 'drag_00', 'walk_02', 'stand_00')
     'slide_00'     = @('slide_00', 'stand_00')
+    # 餵肉乾 (V1.1.0): waiting, catching, picking up, eating lying down.
+    'beg_00'       = @('beg_00', 'sit_00', 'stand_00')
+    'beg_01'       = @('beg_01', 'beg_00', 'sit_00', 'stand_00')
+    'beg_take'     = @('beg_take', 'sit_00', 'stand_00')
+    'jerky_00'     = @('jerky_00', 'sniff_00', 'stand_00')
+    'jeat_carry'   = @('jeat_carry', 'lie_00', 'stand_00')
+    'jeat_hold'    = @('jeat_hold', 'lie_00', 'stand_00')
+    'jeat_gnaw'    = @('jeat_gnaw', 'jeat_hold', 'lie_00', 'stand_00')
+    'jeat_tug'     = @('jeat_tug', 'jeat_gnaw', 'jeat_hold', 'lie_00', 'stand_00')
+    'jeat_chew'    = @('jeat_chew', 'jeat_hold', 'lie_00', 'stand_00')
+    'jeat_gnaw2'   = @('jeat_gnaw2', 'jeat_chew', 'jeat_hold', 'lie_00', 'stand_00')
+    'jeat_last'    = @('jeat_last', 'jeat_chew', 'lie_00', 'stand_00')
+    'jeat_lick'    = @('jeat_lick', 'lie_00', 'stand_00')
+    'jeat_sigh'    = @('jeat_sigh', 'jeat_lick', 'lie_00', 'stand_00')
 }
 # The walking cycle walk_00..23 and the running cycle run_00..15 (running falls back to the walking pictures).
 foreach ($k in 0..($script:walkFrames - 1)) {
@@ -980,7 +1007,7 @@ function Assert-OnScreen {
     $script:posX = [double]$script:baseLocation.X
     $script:posY = [double]$script:baseLocation.Y
     $script:moveTarget = $null
-    if (@('walk', 'run', 'summon', 'fling') -contains $script:dogAct) { Stop-DogAction }
+    if (@('walk', 'run', 'summon', 'fling', 'fetch') -contains $script:dogAct) { Stop-DogAction }
 }
 
 function Set-PetSize([int]$base) {
@@ -1052,6 +1079,7 @@ function Get-DogMoveKind {
     # 'walk', 'run' or 'summon' while 小黑 walks or runs (動作更流暢 then shows a picture every 30 ms), else ''.
     if ($script:isDragging -or [bool]$script:cms.Visible) { return '' }
     if ($script:dogAct -eq 'walk' -or $script:dogAct -eq 'run' -or $script:dogAct -eq 'summon') { return $script:dogAct }
+    if ($script:dogAct -eq 'fetch' -and $script:fetchMoving) { return $script:fetchKind }
     if ($script:dogAct -eq 'chase' -and -not $script:chaseSitting) {
         if ($script:chaseRun) { return 'run' }
         return 'walk'
@@ -1225,7 +1253,7 @@ function Start-DogSleep([string]$kind, [string]$say) {
     # Already lying down: no yawn and no sitting first.
     $script:sleepYawn = 20
     $sitTicks = 4
-    if ($script:dogAct -eq 'lie' -or $script:dogAct -eq 'rub') {
+    if ($script:dogAct -eq 'lie' -or $script:dogAct -eq 'rub' -or $script:dogAct -eq 'jerky') {
         $script:sleepYawn = 0
         $sitTicks = 0
     }
@@ -1311,6 +1339,14 @@ function Invoke-DogClick {
             return
         }
         'wake' { return }
+        'jerky' {
+            Set-Bubble (Get-RandomLine @('吃肉乾中～等我吃完！', '嚼嚼…（小黑在吃東西）'))
+            return
+        }
+        'fetch' {
+            Set-Bubble '等等～我要去撿肉乾！'
+            return
+        }
         'cuddle' {
             Add-DogMood 1
             Set-Bubble '♥'
@@ -1432,11 +1468,564 @@ function Stop-DogFling {
 }
 
 # -----------------------------------------------------------------------------
+# 餵肉乾 (V1.1.0). The menu item gives you a jerky: the mouse pointer becomes a hand holding it
+# (pics\hand_jerky.png). 小黑 comes over and sits under it, looking up and waiting nicely (he never snatches it).
+# A still click drops it: when he sits right under it, he catches it; a swing that is let go throws it with the
+# hand's speed and direction (it flies, falls, bounces once and slides; pics\jerky.png in its own small colour-key
+# window that waits far outside every screen when it is not in use). He picks it up, sits with it in his mouth,
+# lies down and eats it (beg_take, jeat_*), +5 mood. 吃太多會飽: 3 jerky within 10 minutes and he is full for a while.
+# While the jerky is in your hand, a cover over all screens catches the mouse so the clicks do not reach other
+# windows. The cover is never faded and never shows anything (it is all but fully see-through); right click or
+# Esc puts the jerky away, and so does about a minute and a half without giving it.
+# -----------------------------------------------------------------------------
+function Get-JerkyFullMinutes {
+    # 吃太多會飽: 3 jerky in the last 10 minutes = full. Minutes until he wants one again (0 = he does now).
+    $now = Get-Date
+    while ($script:jerkyEaten.Count -gt 0 -and ($now - $script:jerkyEaten[0]).TotalMinutes -ge $script:jerkyFullMinutes) {
+        $script:jerkyEaten.RemoveAt(0)
+    }
+    if ($script:jerkyEaten.Count -lt $script:jerkyFullCount) { return 0 }
+    $left = $script:jerkyFullMinutes - ($now - $script:jerkyEaten[0]).TotalMinutes
+    return [int][Math]::Max(1, [Math]::Ceiling($left))
+}
+
+function Get-JerkyBitmap {
+    # The jerky as wide as in the pictures (96 of the 768 pixels of 小黑's window), cut for the colour key.
+    $w = [Math]::Max(8, [int][Math]::Round($script:form.Width * $script:jerkyWidth))
+    $key = [string]$w + '|' + [string]$script:jerkyFlip
+    if ($script:jerkyBmpKey -eq $key -and $null -ne $script:jerkyBmp) { return $script:jerkyBmp }
+    $ms = [System.IO.MemoryStream]::new([System.IO.File]::ReadAllBytes($script:jerkyPath))
+    $src = $null
+    $scaled = $null
+    try {
+        $src = [System.Drawing.Image]::FromStream($ms)
+        $h = [Math]::Max(4, [int][Math]::Round($w * $src.Height / [double]$src.Width))
+        $scaled = [System.Drawing.Bitmap]::new($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $g = [System.Drawing.Graphics]::FromImage($scaled)
+        try {
+            $g.Clear([System.Drawing.Color]::Transparent)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $g.DrawImage($src, [System.Drawing.Rectangle]::new(0, 0, $w, $h))
+        } finally {
+            $g.Dispose()
+        }
+    } finally {
+        if ($null -ne $src) { $src.Dispose() }
+        $ms.Dispose()
+    }
+    $bmp = $scaled
+    if ($script:alphaCutOk) {
+        try {
+            $bmp = Convert-AlphaCut $scaled
+            $scaled.Dispose()
+        } catch {
+            $bmp = $scaled
+        }
+    }
+    if ($script:jerkyFlip) { $bmp.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX) }
+    $old = $script:jerkyBmp
+    $script:jerkyBmp = $bmp
+    $script:jerkyBmpKey = $key
+    if ($null -ne $script:jerkyPic -and [object]::ReferenceEquals($script:jerkyPic.Image, $old)) { $script:jerkyPic.Image = $bmp }
+    if ($null -ne $old) { try { $old.Dispose() } catch { } }
+    return $bmp
+}
+
+function Initialize-JerkyWindow {
+    # The jerky's own small window (colour key, like 小黑's); it waits far outside every screen when not in use.
+    if ($null -ne $script:jerkyForm) { return }
+    $jf = New-Object System.Windows.Forms.Form
+    $jf.Text = '小黑的肉乾'
+    $jf.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+    $jf.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+    $jf.ShowInTaskbar = $false
+    $jf.TopMost = $true
+    $jf.BackColor = [System.Drawing.Color]::Magenta
+    $jf.TransparencyKey = [System.Drawing.Color]::Magenta
+    $jf.Size = [System.Drawing.Size]::new(40, 20)
+    $jf.Location = [System.Drawing.Point]::new(-25000, -25000)
+    $jp = New-Object System.Windows.Forms.PictureBox
+    $jp.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::Normal
+    $jp.BackColor = [System.Drawing.Color]::Magenta
+    $jp.Dock = [System.Windows.Forms.DockStyle]::Fill
+    [void]$jf.Controls.Add($jp)
+    $script:jerkyPic = $jp
+    $script:jerkyForm = $jf
+    $jf.Show()
+}
+
+function Show-JerkyWindow {
+    # The flying or landed jerky at $script:jerkyX / $script:jerkyY (top-left corner).
+    $bmp = Get-JerkyBitmap
+    if ($script:jerkyForm.Width -ne $bmp.Width -or $script:jerkyForm.Height -ne $bmp.Height) {
+        $script:jerkyForm.Size = [System.Drawing.Size]::new($bmp.Width, $bmp.Height)
+    }
+    if (-not [object]::ReferenceEquals($script:jerkyPic.Image, $bmp)) { $script:jerkyPic.Image = $bmp }
+    $script:jerkyForm.Location = [System.Drawing.Point]::new([int][Math]::Round($script:jerkyX), [int][Math]::Round($script:jerkyY))
+}
+
+function Hide-Jerky {
+    # The jerky is gone (eaten, put away or tidied up): its window goes back outside every screen.
+    $script:jerkyState = ''
+    $script:jerkyTicks = 0
+    if ($null -ne $script:jerkyForm) {
+        try { $script:jerkyForm.Location = [System.Drawing.Point]::new(-25000, -25000) } catch { }
+    }
+}
+
+function Get-JerkyHandCursor {
+    # The mouse pointer becomes a hand holding the jerky (pics\hand_jerky.png); its middle (the fingertips) is the
+    # hot spot. A picture that cannot be read yet (OneDrive) gives the normal hand this time and is tried again.
+    if ($null -ne $script:jerkyHandCursor) { return $script:jerkyHandCursor }
+    if (-not (Test-Path -LiteralPath $script:jerkyHandPath)) { return [System.Windows.Forms.Cursors]::Hand }
+    $ms = $null
+    $src = $null
+    $bmp = $null
+    try {
+        $ms = [System.IO.MemoryStream]::new([System.IO.File]::ReadAllBytes($script:jerkyHandPath))
+        $src = [System.Drawing.Image]::FromStream($ms)
+        $side = Get-Scaled 96
+        $bmp = [System.Drawing.Bitmap]::new($side, $side, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+            $g.Clear([System.Drawing.Color]::Transparent)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $g.DrawImage($src, [System.Drawing.Rectangle]::new(0, 0, $side, $side))
+        } finally {
+            $g.Dispose()
+        }
+        $script:jerkyHandCursor = [System.Windows.Forms.Cursor]::new($bmp.GetHicon())
+    } catch {
+        Write-PetError '手拿肉乾的游標無法使用，先用一般的手' $_
+        return [System.Windows.Forms.Cursors]::Hand
+    } finally {
+        if ($null -ne $bmp) { $bmp.Dispose() }
+        if ($null -ne $src) { $src.Dispose() }
+        if ($null -ne $ms) { $ms.Dispose() }
+    }
+    return $script:jerkyHandCursor
+}
+
+function Add-JerkyTrailPoint {
+    # Where the hand is now (newest first; only the last quarter of a second is kept): the speed when letting go.
+    $cur = [System.Windows.Forms.Cursor]::Position
+    $now = $script:clock.ElapsedMilliseconds
+    [void]$script:jerkyTrail.Insert(0, @($now, $cur.X, $cur.Y))
+    while ($script:jerkyTrail.Count -gt 2 -and ($now - [long]$script:jerkyTrail[$script:jerkyTrail.Count - 1][0]) -gt 250) {
+        $script:jerkyTrail.RemoveAt($script:jerkyTrail.Count - 1)
+    }
+    while ($script:jerkyTrail.Count -gt 60) { $script:jerkyTrail.RemoveAt($script:jerkyTrail.Count - 1) }
+}
+
+function Stop-JerkyHold {
+    # The pointer goes back to normal: the cover over the screens is closed.
+    $script:jerkyGrip = $false
+    $hf = $script:jerkyCover
+    $script:jerkyCover = $null
+    if ($script:jerkyState -eq 'hold') { $script:jerkyState = '' }
+    if ($null -ne $hf) {
+        try {
+            $hf.Close()
+            $hf.Dispose()
+        } catch { }
+    }
+}
+
+function Stop-JerkyFetch {
+    # The jerky was put away: 小黑 stops going for it.
+    if ($script:dogAct -ne 'fetch') { return }
+    $script:moveTarget = $null
+    Stop-DogAction
+}
+
+function Get-JerkyTip {
+    # The lower end of the jerky in your hand (the hand picture's middle is the pointer): @(x, y) on the screen.
+    $cur = [System.Windows.Forms.Cursor]::Position
+    $side = [double](Get-Scaled 96)
+    return , @(([double]$cur.X + ($side * $script:jerkyTipX)), ([double]$cur.Y + ($side * $script:jerkyTipY)))
+}
+
+function Get-JerkySitSpot {
+    # @(window corner, faces left): 小黑 sitting and looking up (beg_00) has his mouth right under the jerky in your hand.
+    $tip = Get-JerkyTip
+    $w = [double]$script:form.Width
+    $faceLeft = (([double]$script:baseLocation.X + ($w * 0.5)) -gt [double]$tip[0])
+    $mx = $script:jerkyMouthX
+    if ($faceLeft) { $mx = 1.0 - $script:jerkyMouthX }
+    $spot = Get-ClampedSpot ([double]$tip[0] - ($w * $mx)) ([double]$tip[1] + ($w * 0.02) - ($w * $script:jerkyMouthY)) $false
+    return , @($spot, $faceLeft)
+}
+
+function Get-JerkyPickSpot {
+    # @(window corner, faces left): the jerky in jerky_00 (picked up; middle 613, lower edge 683 of the 768 pixels,
+    # facing right) lies where the real one landed. He comes from the side he is on (the other one when no room).
+    $bmp = Get-JerkyBitmap
+    $w = [double]$script:form.Width
+    $cx = $script:jerkyX + ($bmp.Width / 2.0)
+    $bottom = $script:jerkyY + $bmp.Height
+    $faceLeft = (([double]$script:baseLocation.X + ($w * 0.5)) -gt $cx)
+    $b = Get-RoamBounds $true
+    $tx = $cx - ($w * $script:jerkyGroundX)
+    if ($faceLeft) { $tx = $cx - ($w * (1.0 - $script:jerkyGroundX)) }
+    if ($tx -lt [double]$b[0] -or $tx -gt [double]$b[1]) {
+        $faceLeft = -not $faceLeft
+        $tx = $cx - ($w * $script:jerkyGroundX)
+        if ($faceLeft) { $tx = $cx - ($w * (1.0 - $script:jerkyGroundX)) }
+    }
+    $spot = Get-ClampedSpot $tx ($bottom - ($w * $script:jerkyGroundBottom)) $true
+    return , @($spot, $faceLeft)
+}
+
+function Test-JerkyCatch {
+    # A still click: does the jerky drop right into 小黑's mouth (he sits under your hand)?
+    if ($script:dogAct -ne 'fetch' -or -not $script:fetchSit) { return $false }
+    $tip = Get-JerkyTip
+    $w = [double]$script:form.Width
+    $mx = $script:jerkyMouthX
+    if ($script:facingLeft) { $mx = 1.0 - $script:jerkyMouthX }
+    $dx = [double]$tip[0] - ([double]$script:baseLocation.X + ($w * $mx))
+    $dy = [double]$tip[1] - ([double]$script:baseLocation.Y + ($w * $script:jerkyMouthY))
+    return ([Math]::Sqrt(($dx * $dx) + ($dy * $dy)) -le ($w * 0.25))
+}
+
+function Start-JerkyFetch([string]$say) {
+    # 小黑 goes for the jerky: under your hand (where he sits and waits) or to where it landed.
+    $script:moveTarget = $null
+    $script:fetchSit = $false
+    $script:fetchSitTick = 0
+    $script:fetchMoving = $false
+    $script:fetchRun = $false
+    Start-DogAction 'fetch' 0 $say
+}
+
+function Start-JerkyHold {
+    # 餵肉乾 from the menu: the pointer picks up a jerky and 小黑 comes over.
+    if ($script:jerkyState -eq 'hold') {
+        Set-Bubble '肉乾已經在你手上了～在小黑頭上點一下給他'
+        return
+    }
+    if ($script:dogAct -eq 'jerky') {
+        Set-Bubble '我還在吃上一片～等一下！'
+        return
+    }
+    $full = Get-JerkyFullMinutes
+    if ($full -gt 0) {
+        Set-Bubble ('小黑吃飽飽了～' + $full + ' 分鐘後再吃好不好？') 70
+        return
+    }
+    try {
+        Initialize-JerkyWindow
+        $null = Get-JerkyBitmap
+    } catch {
+        # OneDrive may not have downloaded the picture yet: tried again next time.
+        Write-PetError '肉乾的圖片讀不到' $_
+        Set-Bubble '肉乾的圖片還沒準備好（可能還在從 OneDrive 下載），等一下再試試～' 80
+        return
+    }
+    if ($script:jerkyState -ne '') { Hide-Jerky }
+    $script:jerkyFlip = ($script:rng.Next(0, 2) -eq 0)
+    $hf = New-Object System.Windows.Forms.Form
+    $hf.Text = '小黑的肉乾在你手上'
+    $hf.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+    $hf.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+    $hf.ShowInTaskbar = $false
+    $hf.TopMost = $true
+    $hf.KeyPreview = $true
+    $hf.BackColor = [System.Drawing.Color]::Black
+    # The cover only catches the mouse: all but fully see-through, never faded, nothing is shown on it.
+    $hf.Opacity = 0.01
+    $hf.Bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $hf.Cursor = Get-JerkyHandCursor
+    $hf.Add_MouseDown({
+        param($sender, $e)
+        try {
+            if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
+                Stop-JerkyHold
+                Stop-JerkyFetch
+                Set-Bubble '好～肉乾先收起來'
+                return
+            }
+            if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+                # Pressed: the hand grips the jerky (nothing leaves the hand yet); 小黑 sits and watches it.
+                $script:jerkyGrip = $true
+                Add-JerkyTrailPoint
+            }
+        } catch {
+            Write-PetError '餵肉乾（按下）' $_
+            Stop-JerkyHold
+        }
+    })
+    $hf.Add_MouseMove({
+        param($sender, $e)
+        try {
+            if ($script:jerkyGrip) { Add-JerkyTrailPoint }
+        } catch { Write-PetError '餵肉乾（移動）' $_ }
+    })
+    $hf.Add_MouseUp({
+        param($sender, $e)
+        try {
+            if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left -and $script:jerkyGrip) {
+                $script:jerkyGrip = $false
+                Add-JerkyTrailPoint
+                Invoke-JerkyLetGo
+            }
+        } catch {
+            Write-PetError '餵肉乾（放開）' $_
+            Stop-JerkyHold
+            Hide-Jerky
+        }
+    })
+    $hf.Add_KeyDown({
+        param($sender, $e)
+        try {
+            if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
+                Stop-JerkyHold
+                Stop-JerkyFetch
+                Set-Bubble '好～肉乾先收起來'
+            }
+        } catch { Write-PetError '餵肉乾（按鍵）' $_ }
+    })
+    $script:jerkyCover = $hf
+    $script:jerkyGrip = $false
+    $script:jerkyTrail.Clear()
+    $script:jerkyState = 'hold'
+    $script:jerkyTicks = 0
+    $script:jerkyHint = $true
+    $hf.Show()
+    $hf.Activate()
+    $script:lastInteractTick = $script:clockTick
+    if ($script:dogAct -eq 'sleep') {
+        Stop-DogSleep '…？肉乾的味道！'
+    } elseif (-not $script:isDragging) {
+        Start-JerkyFetch (Get-RandomLine @('肉乾！？', '是肉乾！'))
+    }
+}
+
+function Invoke-JerkyLetGo {
+    # Let go: a still hand drops the jerky (right into 小黑's mouth when he sits under it); a swing throws it with
+    # the speed and direction the hand had at that moment, and it falls to the floor 小黑 walks on.
+    $cur = [System.Windows.Forms.Cursor]::Position
+    $now = $script:clock.ElapsedMilliseconds
+    $vx = 0.0
+    $vy = 0.0
+    # The hand's speed just before letting go: from the newest point back to one about 70 ms older.
+    $ref = $null
+    foreach ($tr in $script:jerkyTrail) {
+        $age = $now - [long]$tr[0]
+        if ($age -gt 120) { break }
+        $ref = $tr
+        if ($age -ge 70) { break }
+    }
+    if ($null -ne $ref) {
+        $span = [double]($now - [long]$ref[0])
+        if ($span -ge 15) {
+            $vx = (([double]$cur.X - [double]$ref[1]) / $span) * $script:tickMs * 0.8
+            $vy = (([double]$cur.Y - [double]$ref[2]) / $span) * $script:tickMs * 0.8
+        }
+    }
+    $sp = [Math]::Sqrt(($vx * $vx) + ($vy * $vy))
+    $max = 60.0 * $script:dpiScale
+    if ($sp -gt $max) {
+        $vx = $vx * $max / $sp
+        $vy = $vy * $max / $sp
+        $sp = $max
+    }
+    $dropped = ($sp -lt (2.5 * $script:dpiScale))
+    $caught = ($dropped -and (Test-JerkyCatch))
+    $tip = Get-JerkyTip
+    Stop-JerkyHold
+    if ($caught) {
+        Start-JerkyEat 'catch'
+        return
+    }
+    if ($dropped) {
+        $vx = 0.0
+        $vy = 0.0
+    }
+    $bmp = Get-JerkyBitmap
+    $jh = [double]$bmp.Height
+    $wa = [System.Windows.Forms.Screen]::FromPoint($cur).WorkingArea
+    $script:jerkyArea = $wa
+    # It leaves the hand where it hung: its lower end at the tip.
+    $script:jerkyX = [double]$tip[0] - ($bmp.Width / 2.0)
+    $script:jerkyY = [double]$tip[1] - $jh
+    $script:jerkyVX = $vx
+    $script:jerkyVY = $vy
+    # The floor: the line of 小黑's paws (as in jerky_00), or a little below the hand; never under the taskbar.
+    $feet = [double]$script:baseLocation.Y + ($script:form.Height * $script:jerkyGroundBottom) - $jh
+    $script:jerkyFloor = [Math]::Min(([double]$wa.Bottom - $jh), [Math]::Max($feet, ([double]$tip[1] - ($jh * 0.5))))
+    $script:jerkyState = 'fly'
+    $script:jerkyTicks = 0
+    Show-JerkyWindow
+    if ($script:dogAct -ne 'fetch' -and $script:dogAct -ne 'sleep' -and -not $script:isDragging) { Start-JerkyFetch '' }
+    $script:fetchSit = $false
+    if ($dropped) { Set-Bubble '掉下來了！我去撿～' } else { Set-Bubble (Get-RandomLine @('哇！飛出去了！', '咻～我去撿！', '等我！汪！')) }
+}
+
+function Add-JerkyStep([System.Collections.Generic.List[object]]$plan, [string]$pose, [int]$ticks, [string]$say, [string]$kind) {
+    # One step of the meal: @(picture, ticks, bubble, kind); the length varies a little every time.
+    $k = [Math]::Max(2, [int][Math]::Round($ticks * (0.85 + ($script:rng.NextDouble() * 0.35))))
+    [void]$plan.Add(@($pose, $k, $say, $kind))
+}
+
+function New-JerkyEatPlan {
+    # The meal (jeat_<picture>), a little different every time. kind 'n' = he nods while chewing.
+    # Once the first piece is torn off (chew) the jerky is shorter, so the full-length pictures do not come back.
+    $plan = [System.Collections.Generic.List[object]]::new()
+    Add-JerkyStep $plan 'carry' 12 '' ''
+    Add-JerkyStep $plan 'hold' 10 '' ''
+    $gn = 1 + $script:rng.Next(0, 2)
+    for ($i = 0; $i -lt $gn; $i++) {
+        $say = ''
+        if ($i -eq 0) { $say = '嚼嚼嚼～' }
+        Add-JerkyStep $plan 'gnaw' 7 $say ''
+        Add-JerkyStep $plan 'hold' 4 '' ''
+    }
+    Add-JerkyStep $plan 'gnaw' 6 '' ''
+    $tugSay = ''
+    if ($script:rng.Next(0, 2) -eq 0) { $tugSay = '嘿咻！' }
+    Add-JerkyStep $plan 'tug' 9 $tugSay ''
+    Add-JerkyStep $plan 'chew' 10 '' 'n'
+    $cn = 1 + $script:rng.Next(0, 2)
+    for ($i = 0; $i -lt $cn; $i++) {
+        Add-JerkyStep $plan 'gnaw2' 8 '' ''
+        Add-JerkyStep $plan 'chew' 8 '' 'n'
+    }
+    Add-JerkyStep $plan 'last' 10 '最後一口～' ''
+    Add-JerkyStep $plan 'lick' 7 '' ''
+    Add-JerkyStep $plan 'sigh' 6 '' ''
+    Add-JerkyStep $plan 'lick' 7 '' ''
+    $yum = @('好好吃！謝謝你～♥', '肉乾最好吃了～♥', '嗯～好滿足…')
+    if ((Get-JerkyFullMinutes) -gt 0) { $yum = @('吃飽飽了～謝謝你♥', '肚子好飽…♥') }
+    Add-JerkyStep $plan 'sigh' 24 (Get-RandomLine $yum) ''
+    return , $plan.ToArray()
+}
+
+function Get-JerkyEatStep([int]$t) {
+    # Which step of the meal tick $t (counted from lying down) is in: @(step, tick inside it), or $null after the end.
+    $acc = 0
+    foreach ($st in $script:jeatPlan) {
+        if ($t -lt ($acc + [int]$st[1])) { return , @($st, ($t - $acc)) }
+        $acc += [int]$st[1]
+    }
+    return $null
+}
+
+function Start-JerkyEat([string]$from) {
+    # Got it ('catch' from your hand, 'pick' from the floor): sits with it in his mouth, then lies down and eats it.
+    Hide-Jerky
+    $script:moveTarget = $null
+    $script:jerkyFrom = $from
+    $script:lastInteractTick = $script:clockTick
+    [void]$script:jerkyEaten.Add((Get-Date))
+    Add-DogMood 5
+    $script:jeatStart = 12
+    if ($from -eq 'pick') { $script:jeatStart = 20 }
+    $script:jeatPlan = New-JerkyEatPlan
+    $sum = 0
+    foreach ($st in $script:jeatPlan) { $sum += [int]$st[1] }
+    $script:jeatEnd = $script:jeatStart + $sum
+    $say = Get-RandomLine @('接住了！謝謝～', '哇！肉乾！', '謝謝你～♥')
+    if ($from -eq 'pick') { $say = Get-RandomLine @('找到了！', '撿到肉乾了～') }
+    Start-DogAction 'jerky' 0 $say
+}
+
+function Complete-JerkyMeal {
+    # The meal is over. With 沒人理會自己睡 on, a sleepy 小黑 sometimes naps right there (2 to 5 minutes);
+    # otherwise he gets up and is happy.
+    if ($script:idleSleepEnabled -and $script:rng.Next(0, 100) -lt 35) {
+        Start-DogSleep 'idle' (Get-RandomLine @('吃飽飽…好睏喔…', '哈～啊…小黑睡一下…'))
+        $script:sleepUntil = $script:clockTick + $script:rng.Next(2000, 5001)
+        return
+    }
+    $script:getupHappy = $true
+    Start-DogAction 'getup' 28 ''
+}
+
+function Update-Jerky([int]$step, [bool]$menuOpen) {
+    # Every tick: the jerky in your hand, flying, or lying on the floor.
+    if ($script:jerkyState -eq '') { return }
+    $script:jerkyTicks += $step
+    if ($script:jerkyState -eq 'hold') {
+        if ($null -eq $script:jerkyCover) {
+            $script:jerkyState = ''
+            return
+        }
+        Add-JerkyTrailPoint
+        if ($script:jerkyGrip -and [System.Windows.Forms.Control]::MouseButtons -ne [System.Windows.Forms.MouseButtons]::Left) {
+            # The button was let go where the cover did not hear it (another window took the mouse): let go now.
+            $script:jerkyGrip = $false
+            Invoke-JerkyLetGo
+            return
+        }
+        if ($script:dogAct -eq '' -and -not $script:isDragging -and -not $menuOpen) { Start-JerkyFetch '' }
+        if ($script:jerkyTicks -gt $script:jerkyHoldTicks) {
+            # About a minute and a half without giving it: put away.
+            Stop-JerkyHold
+            Stop-JerkyFetch
+            Set-Bubble '手痠了吧？肉乾先收起來～'
+        }
+        return
+    }
+    if ($script:jerkyState -eq 'fly') {
+        # Flies, falls, bounces once and slides to a stop (at the latest after 200 ticks it lies still).
+        $wa = $script:jerkyArea
+        $bmp = Get-JerkyBitmap
+        $script:jerkyVY = [Math]::Min(($script:jerkyVY + (1.8 * $script:dpiScale)), (40.0 * $script:dpiScale))
+        $script:jerkyX += $script:jerkyVX
+        $script:jerkyY += $script:jerkyVY
+        $minX = [double]$wa.Left
+        $maxX = [double]$wa.Right - $bmp.Width
+        if ($script:jerkyX -lt $minX) {
+            $script:jerkyX = $minX
+            $script:jerkyVX = (0.0 - $script:jerkyVX) * 0.4
+        }
+        if ($script:jerkyX -gt $maxX) {
+            $script:jerkyX = $maxX
+            $script:jerkyVX = (0.0 - $script:jerkyVX) * 0.4
+        }
+        if ($script:jerkyY -ge $script:jerkyFloor) {
+            $script:jerkyY = $script:jerkyFloor
+            if ($script:jerkyVY -gt (8.0 * $script:dpiScale)) {
+                $script:jerkyVY = (0.0 - $script:jerkyVY) * 0.25
+                $script:jerkyVX = $script:jerkyVX * 0.6
+            } else {
+                $script:jerkyVY = 0.0
+                $script:jerkyVX = $script:jerkyVX * 0.6
+                if ([Math]::Abs($script:jerkyVX) -lt 0.6) {
+                    $script:jerkyState = 'land'
+                    $script:jerkyTicks = 0
+                }
+            }
+        }
+        if ($script:jerkyState -eq 'fly' -and $script:jerkyTicks -gt 200) {
+            $script:jerkyY = $script:jerkyFloor
+            $script:jerkyState = 'land'
+            $script:jerkyTicks = 0
+        }
+        Show-JerkyWindow
+        return
+    }
+    # On the floor. A new size of 小黑 gives the jerky its new size too (it stays on the floor).
+    $bmp = Get-JerkyBitmap
+    if ($script:jerkyForm.Width -ne $bmp.Width) {
+        $script:jerkyY = $script:jerkyY + $script:jerkyForm.Height - $bmp.Height
+        Show-JerkyWindow
+    }
+    # When 小黑 was busy with something else (carried, petted, asleep ...), he goes for it again.
+    if ($script:dogAct -eq '' -and -not $script:isDragging -and -not $menuOpen -and $script:jerkyTicks -gt 10) { Start-JerkyFetch '' }
+    # Left lying for about three minutes (he went to sleep): tidied away.
+    if ($script:jerkyTicks -gt 3000 -and $script:dogAct -ne 'fetch') { Hide-Jerky }
+}
+
+# -----------------------------------------------------------------------------
 # One tick of the current action
 # -----------------------------------------------------------------------------
 function Update-DogAction([int]$step, [bool]$menuOpen) {
     # Advances the current action and sets $script:offX / $script:offY (hop and sway, in design pixels).
-    if ($menuOpen -and (@('walk', 'run', 'summon', 'chase', 'fling') -contains $script:dogAct)) {
+    if ($menuOpen -and (@('walk', 'run', 'summon', 'chase', 'fling', 'fetch') -contains $script:dogAct)) {
         # The menu is open: he waits where he is, and so does his count.
         $script:offX = 0.0
         $script:offY = 0.0
@@ -1507,6 +2096,95 @@ function Update-DogAction([int]$step, [bool]$menuOpen) {
             $script:lastChaseMoveTick = $script:clockTick
             [void](Step-DogMove (Get-MoveAmount $kind $step))
             if ($script:chaseRun) { $script:offY = Get-RunBob $t }
+        }
+        'fetch' {
+            # 餵肉乾: going for the jerky (see Update-Jerky for the jerky itself).
+            $script:fetchMoving = $false
+            $w = [double]$script:form.Width
+            if ($script:jerkyState -eq 'hold') {
+                if ($script:jerkyGrip) {
+                    # You are about to throw: he sits down where he is and watches your hand.
+                    if (-not $script:fetchSit) {
+                        $script:fetchSit = $true
+                        $script:fetchSitTick = $t
+                        $script:moveTarget = $null
+                        Set-DogFacingCursor
+                        Set-Bubble '（盯——）要丟了嗎？'
+                    }
+                    break
+                }
+                $ss = Get-JerkySitSpot
+                $spot = $ss[0]
+                $dx = [double]$spot.X - [double]$script:baseLocation.X
+                $dy = [double]$spot.Y - [double]$script:baseLocation.Y
+                $dist = [Math]::Sqrt(($dx * $dx) + ($dy * $dy))
+                # Sitting under your hand: gets up and follows when the hand moves away.
+                if ($script:fetchSit -and $dist -gt ($w * 0.35)) { $script:fetchSit = $false }
+                if ($script:fetchSit) { break }
+                if ($dist -gt ($w * 2.5)) { $script:fetchRun = $true } elseif ($dist -lt ($w * 1.2)) { $script:fetchRun = $false }
+                $kind = 'walk'
+                if ($script:fetchRun) { $kind = 'run' }
+                $script:moveTarget = $spot
+                if (Step-DogMove (Get-MoveAmount $kind $step)) {
+                    # Under your hand: sits down nicely and waits.
+                    $script:facingLeft = [bool]$ss[1]
+                    $script:fetchSit = $true
+                    $script:fetchSitTick = $t
+                    $script:moveTarget = $null
+                    if ($script:jerkyHint) {
+                        $script:jerkyHint = $false
+                        Set-Bubble (Get-RandomLine @('我會乖乖坐好…可以給我嗎？', '小黑坐好了…（在我頭上點一下給我）')) 70
+                    }
+                    break
+                }
+                $script:fetchMoving = $true
+                $script:fetchKind = $kind
+                if ($script:fetchRun) { $script:offY = Get-RunBob $t }
+                break
+            }
+            if ($script:jerkyState -eq 'fly') {
+                # Stands up and watches it fly.
+                $script:fetchSit = $false
+                $script:moveTarget = $null
+                $script:facingLeft = (($script:jerkyX + 10.0) -lt ([double]$script:baseLocation.X + ($w * 0.5)))
+                break
+            }
+            if ($script:jerkyState -eq 'land') {
+                $pk = Get-JerkyPickSpot
+                $script:fetchSit = $false
+                $script:moveTarget = $pk[0]
+                if (Step-DogMove (Get-MoveAmount 'run' $step)) {
+                    $script:facingLeft = [bool]$pk[1]
+                    Start-JerkyEat 'pick'
+                    $t = 0
+                    break
+                }
+                $script:fetchMoving = $true
+                $script:fetchKind = 'run'
+                $script:offY = Get-RunBob $t
+                break
+            }
+            # The jerky is gone.
+            $script:moveTarget = $null
+            Stop-DogAction
+            $t = 0
+        }
+        'jerky' {
+            # Eating: sits with it in his mouth, lies down, then the meal of New-JerkyEatPlan.
+            $since = $t - $script:jeatStart
+            if ($since -lt 0) { break }
+            if ($t -ge $script:jeatEnd) {
+                Complete-JerkyMeal
+                $t = 0
+                break
+            }
+            $hit = Get-JerkyEatStep $since
+            if ($null -ne $hit) {
+                $st = $hit[0]
+                $k = [int]$hit[1]
+                if ([string]$st[3] -eq 'n') { $script:offY = @(0.0, 1.5, 2.5, 1.0)[$k % 4] }
+                if ($k -eq 0 -and -not [string]::IsNullOrEmpty([string]$st[2])) { Set-Bubble ([string]$st[2]) }
+            }
         }
         'sit' { $script:offY = [Math]::Sin($script:clockTick / 12.0) * 0.8 }
         'lie' { $script:offY = [Math]::Sin($script:clockTick / 12.0) * 0.8 }
@@ -1698,6 +2376,28 @@ function Get-DogFrameName {
             if ($since -lt 18) { return ('stand_0' + $wag[$since % 4]) }
             return 'sit_00'
         }
+        'fetch' {
+            if ($script:fetchMoving) {
+                if ($script:fetchKind -eq 'run') { return (Get-RunFrameName $t) }
+                return (Get-WalkFrameName $t)
+            }
+            if ($script:fetchSit) {
+                # Sits down, then looks up at the jerky and now and then licks his lips.
+                $since = $t - $script:fetchSitTick
+                if ($since -lt 3) { return 'sit_00' }
+                if ((($since - 3) % 12) -lt 7) { return 'beg_00' }
+                return 'beg_01'
+            }
+            return 'stand_00'
+        }
+        'jerky' {
+            if ($script:jerkyFrom -eq 'pick' -and $t -lt 10) { return 'jerky_00' }
+            $since = $t - $script:jeatStart
+            if ($since -lt 0) { return 'beg_take' }
+            $hit = Get-JerkyEatStep $since
+            if ($null -eq $hit) { return 'jeat_sigh' }
+            return ('jeat_' + [string]$hit[0][0])
+        }
         'sit' { return 'sit_00' }
         'lie' {
             if ($t -lt 4 -or $t -ge ($script:dogActLen - 4)) { return 'sit_00' }
@@ -1826,6 +2526,13 @@ function Update-PetTick {
     }
     Update-IdleAnimation $step
     if (-not $script:isDragging -and -not $menuOpen) { Update-DogHover $step }
+    try {
+        Update-Jerky $step $menuOpen
+    } catch {
+        Write-PetError '肉乾' $_
+        Stop-JerkyHold
+        Hide-Jerky
+    }
     Update-DogAction $step $menuOpen
     $script:halfMoved = $false
     if ($script:dogAct -eq '' -or ($script:dogAct -eq 'chase' -and $script:chaseSitting)) { Update-DogIdle $menuOpen }
@@ -2228,6 +2935,37 @@ try {
     $script:dragThreshold = [Math]::Max((Get-Scaled 5), [System.Windows.Forms.SystemInformation]::DragSize.Width)
     $script:flingVX = 0.0
     $script:flingVY = 0.0
+    # 餵肉乾
+    $script:jerkyPath = Join-Path $script:picsDir 'jerky.png'
+    $script:jerkyHandPath = Join-Path $script:picsDir 'hand_jerky.png'
+    $script:jerkyState = ''              # '' / 'hold' (in your hand) / 'fly' / 'land' (on the floor)
+    $script:jerkyCover = $null
+    $script:jerkyGrip = $false
+    $script:jerkyTrail = [System.Collections.Generic.List[object]]::new()
+    $script:jerkyForm = $null
+    $script:jerkyPic = $null
+    $script:jerkyBmp = $null
+    $script:jerkyBmpKey = ''
+    $script:jerkyHandCursor = $null
+    $script:jerkyFlip = $false
+    $script:jerkyX = 0.0
+    $script:jerkyY = 0.0
+    $script:jerkyVX = 0.0
+    $script:jerkyVY = 0.0
+    $script:jerkyFloor = 0.0
+    $script:jerkyArea = [System.Drawing.Rectangle]::Empty
+    $script:jerkyTicks = 0
+    $script:jerkyHint = $false
+    $script:jerkyEaten = [System.Collections.Generic.List[datetime]]::new()
+    $script:jerkyFrom = ''
+    $script:jeatPlan = @()
+    $script:jeatStart = 12
+    $script:jeatEnd = 0
+    $script:fetchSit = $false
+    $script:fetchSitTick = 0
+    $script:fetchMoving = $false
+    $script:fetchRun = $false
+    $script:fetchKind = 'walk'
     $script:updProc = $null
     $script:updMode = ''
     $script:updManual = $false
@@ -2339,6 +3077,13 @@ try {
             $script:lastInteractTick = $script:clockTick
             Set-Bubble (Get-DogMoodText) 70
         } catch { Write-PetError '心情選單' $_ }
+    })
+    $miJerky = New-PetMenuItem '餵肉乾' '手上拿一片肉乾給小黑：他會走過來乖乖坐好等你。在他頭上點一下給他；按住左鍵甩一下再放開，肉乾就丟出去讓他撿（右鍵或 Esc 收起來）。吃太多會飽喔' 0x1F356 190 100 50
+    $miJerky.Add_Click({
+        try {
+            $script:lastInteractTick = $script:clockTick
+            Start-JerkyHold
+        } catch { Write-PetError '餵肉乾' $_ }
     })
     $script:miSleep = New-PetMenuItem '睡覺' '讓小黑趴下來睡覺，睡到你叫醒他' 0x1F4A4 90 90 190
     $script:miSleep.Add_Click({
@@ -2528,7 +3273,7 @@ try {
         try { $script:form.Close() } catch { Write-PetError '結束' $_ }
     })
 
-    foreach ($it in @($script:miMood, (New-Object System.Windows.Forms.ToolStripSeparator), $script:miSleep, $script:miWake,
+    foreach ($it in @($script:miMood, $miJerky, (New-Object System.Windows.Forms.ToolStripSeparator), $script:miSleep, $script:miWake,
             (New-Object System.Windows.Forms.ToolStripSeparator), $miActions, $miGo, $miSet, $miAbout,
             (New-Object System.Windows.Forms.ToolStripSeparator), $miQuit)) { [void]$cms.Items.Add($it) }
     foreach ($sub in @($miActions, $miGo, $miSet, $miSize, $miAbout)) {
@@ -2608,6 +3353,7 @@ try {
     $form.Add_FormClosed({
         try {
             try { $script:timer.Stop() } catch { }
+            try { Stop-JerkyHold } catch { }
             try {
                 if ($null -ne $script:trayIcon) {
                     $script:trayIcon.Visible = $false
