@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 # =============================================================================
-# 小黑桌寵 V1.1.0 - 小黑, a black Taiwanese dog desktop pet
+# 小黑桌寵 V1.2.0 - 小黑, a black Taiwanese dog desktop pet
 #   小黑 is a shy, sleepy and cuddly black Taiwanese mixed-breed dog who lives on the desktop.
 #   PowerShell 5.1 + Windows Forms, all in this one file; START_Black.cmd starts it.
 #   Safety:
@@ -19,7 +19,7 @@
 # =============================================================================
 param([string]$UpdateMode = '', [string]$UpdateDir = '', [int]$WaitPid = 0)
 $ErrorActionPreference = 'Stop'
-$script:appVersion = 'V1.1.0'
+$script:appVersion = 'V1.2.0'
 $script:appTitle = '小黑桌寵 ' + $script:appVersion
 
 # =============================================================================
@@ -108,6 +108,20 @@ function Get-UpdPlan {
     return @{ Need = $need; Bytes = $bytes; Version = $ver }
 }
 
+function Test-UpdBusy([System.Management.Automation.ErrorRecord]$err) {
+    # GitHub refused with 403 / 429: almost always its limit for checks without an account (60 an hour), which is
+    # shared by everyone behind the same internet address (an office network). Not 小黑's fault: try again later.
+    $ex = $err.Exception
+    while ($null -ne $ex) {
+        if ($ex -is [System.Net.WebException] -and $ex.Response -is [System.Net.HttpWebResponse]) {
+            $code = [int]$ex.Response.StatusCode
+            if ($code -eq 403 -or $code -eq 429) { return $true }
+        }
+        $ex = $ex.InnerException
+    }
+    return $false
+}
+
 if (-not [string]::IsNullOrEmpty($UpdateMode)) {
     try {
         if (-not (Test-Path -LiteralPath $UpdateDir)) { [void](New-Item -ItemType Directory -Path $UpdateDir -Force) }
@@ -194,7 +208,12 @@ if (-not [string]::IsNullOrEmpty($UpdateMode)) {
         }
         Write-UpdStatus @{ state = 'error'; msg = ('unknown mode ' + $UpdateMode) }
     } catch {
-        try { Write-UpdStatus @{ state = 'error'; msg = (([string]$_ + ' @ line ' + $_.InvocationInfo.ScriptLineNumber) -replace "[`r`n]+", ' ') } } catch { }
+        try {
+            # busy = GitHub has had too many checks from this internet address: 小黑 tries again later (no error log).
+            $updState = 'error'
+            if (Test-UpdBusy $_) { $updState = 'busy' }
+            Write-UpdStatus @{ state = $updState; msg = (([string]$_ + ' @ line ' + $_.InvocationInfo.ScriptLineNumber) -replace "[`r`n]+", ' ') }
+        } catch { }
         exit 1
     }
     exit 0
@@ -318,6 +337,11 @@ $script:jerkyGroundX = 613.0 / 768.0
 $script:jerkyGroundBottom = 683.0 / 768.0
 $script:jerkyTipX = -0.14
 $script:jerkyTipY = 0.49
+# 喝水 (V1.2.0).
+$script:thirstyMinutes = 90       # 口渴了: 1.5 hours without water and he comes to the mouse pointer and asks for some
+$script:thirstAgainMinutes = 20   # asked and got nothing: asks again 20 minutes later at the earliest
+$script:thirstBegTicks = 160      # sits and asks for about 10 seconds, then carries on
+$script:drinkLen = 121           # one drink, about 7 seconds (the timeline is in Get-DrinkFrameName)
 
 # Where 小黑's body is in every 768 x 768 picture, as parts of the window (paws on y = 674).
 $script:footLine = 674.0 / 768.0
@@ -377,6 +401,16 @@ $script:frameChainBase = [ordered]@{
     'jeat_last'    = @('jeat_last', 'jeat_chew', 'lie_00', 'stand_00')
     'jeat_lick'    = @('jeat_lick', 'lie_00', 'stand_00')
     'jeat_sigh'    = @('jeat_sigh', 'jeat_lick', 'lie_00', 'stand_00')
+    # 喝水 (V1.2.0): the water bowl is part of these pictures (in front of his front paws, a little lower than them).
+    'drinkin_00'   = @('drinkin_00', 'stand_00')
+    'drinkin_01'   = @('drinkin_01', 'drinkin_00', 'stand_00')
+    'drink_02'     = @('drink_02', 'drink_01', 'stand_00')
+    'drink_01'     = @('drink_01', 'drink_02', 'stand_00')
+    'drink_00'     = @('drink_00', 'drink_01', 'drink_02', 'stand_00')
+    'drink_03'     = @('drink_03', 'drink_02', 'stand_00')
+    'drinkout_00'  = @('drinkout_00', 'drink_03', 'stand_00')
+    'drinkout_01'  = @('drinkout_01', 'drinkout_00', 'drink_03', 'stand_00')
+    'drinkout_02'  = @('drinkout_02', 'drinkout_01', 'drink_03', 'stand_00')
 }
 # The walking cycle walk_00..23 and the running cycle run_00..15 (running falls back to the walking pictures).
 foreach ($k in 0..($script:walkFrames - 1)) {
@@ -1007,7 +1041,7 @@ function Assert-OnScreen {
     $script:posX = [double]$script:baseLocation.X
     $script:posY = [double]$script:baseLocation.Y
     $script:moveTarget = $null
-    if (@('walk', 'run', 'summon', 'fling', 'fetch') -contains $script:dogAct) { Stop-DogAction }
+    if (@('walk', 'run', 'summon', 'fling', 'fetch', 'thirst') -contains $script:dogAct) { Stop-DogAction }
 }
 
 function Set-PetSize([int]$base) {
@@ -1080,6 +1114,7 @@ function Get-DogMoveKind {
     if ($script:isDragging -or [bool]$script:cms.Visible) { return '' }
     if ($script:dogAct -eq 'walk' -or $script:dogAct -eq 'run' -or $script:dogAct -eq 'summon') { return $script:dogAct }
     if ($script:dogAct -eq 'fetch' -and $script:fetchMoving) { return $script:fetchKind }
+    if ($script:dogAct -eq 'thirst' -and $script:thirstMoving) { return $script:thirstKind }
     if ($script:dogAct -eq 'chase' -and -not $script:chaseSitting) {
         if ($script:chaseRun) { return 'run' }
         return 'walk'
@@ -1259,6 +1294,7 @@ function Start-DogSleep([string]$kind, [string]$say) {
     }
     $script:sleepSettle = $script:sleepYawn + $sitTicks + 20
     $script:zzzCountdown = 90
+    $script:drinkAfterWake = $false
     $script:moveTarget = $null
     Start-DogAction 'sleep' 0 $say
 }
@@ -1345,6 +1381,15 @@ function Invoke-DogClick {
         }
         'fetch' {
             Set-Bubble '等等～我要去撿肉乾！'
+            return
+        }
+        'drink' {
+            Set-Bubble (Get-RandomLine @('喝水中～咕嚕咕嚕', '咕嚕咕嚕…（小黑在喝水）'))
+            return
+        }
+        'thirst' {
+            Add-DogMood 1
+            Set-Bubble (Get-RandomLine @('好渴喔…可以給我水嗎？（右鍵 → 餵水）', '水…（右鍵 → 餵水）')) 70
             return
         }
         'cuddle' {
@@ -1710,6 +1755,10 @@ function Start-JerkyHold {
         Set-Bubble '我還在吃上一片～等一下！'
         return
     }
+    if ($script:dogAct -eq 'drink') {
+        Set-Bubble '我在喝水～喝完再吃肉乾！'
+        return
+    }
     $full = Get-JerkyFullMinutes
     if ($full -gt 0) {
         Set-Bubble ('小黑吃飽飽了～' + $full + ' 分鐘後再吃好不好？') 70
@@ -2021,11 +2070,133 @@ function Update-Jerky([int]$step, [bool]$menuOpen) {
 }
 
 # -----------------------------------------------------------------------------
+# 喝水 (V1.2.0). 餵水 on the first menu level: a water bowl grows on the floor in front of 小黑 (the bowl is part of
+# the drinking pictures, so it is always right under his nose), he sniffs, laps the water, lifts his head and licks his
+# lips, the bowl shrinks away (never faded) and he wags, +2 mood. Asleep, he hears the water, wakes up and then drinks.
+# 口渴了: 1.5 hours without water and he walks (far: runs) to the mouse pointer, sits down and asks for some, about
+# 10 seconds; asked once, he asks again 20 minutes later at the earliest. Never at night, asleep, carried, busy with the
+# jerky or while the menu is open. Without 自由走動 he asks where he is.
+# -----------------------------------------------------------------------------
+function Test-DrinkReady {
+    # Are all the drinking pictures there (OneDrive may still be downloading them)?
+    foreach ($n in $script:drinkFrames) {
+        $p = $script:frameFile[[string]$n]
+        if ($null -eq $p) { return $false }
+        if ($script:badPaths.ContainsKey($p) -and -not $script:badRetry.ContainsKey($p)) { return $false }
+    }
+    return $true
+}
+
+function Start-DogDrink([string]$say) {
+    # Drinks where he is: the bowl appears in front of him.
+    $script:moveTarget = $null
+    $script:drinkAfterWake = $false
+    $thirsty = (((Get-Date) - $script:lastDrinkAt).TotalMinutes -ge $script:thirstyMinutes)
+    $script:lastDrinkAt = Get-Date
+    $script:thirstNextAt = Get-Date
+    $script:lastInteractTick = $script:clockTick
+    Add-DogMood 2
+    if ([string]::IsNullOrEmpty($say)) {
+        $say = Get-RandomLine @('水來了！', '有水喝了～')
+        if ($thirsty) { $say = Get-RandomLine @('好渴喔…謝謝你！', '水！太好了～') }
+    }
+    Start-DogAction 'drink' $script:drinkLen $say
+}
+
+function Invoke-DogWater {
+    # 餵水 from the menu.
+    $script:lastInteractTick = $script:clockTick
+    if ($script:dogAct -eq 'drink') {
+        Set-Bubble '喝水中～咕嚕咕嚕'
+        return
+    }
+    if ($script:dogAct -eq 'jerky') {
+        Set-Bubble '我還在吃肉乾～吃完再喝水！'
+        return
+    }
+    if ($script:jerkyState -ne '' -or $script:dogAct -eq 'fetch') {
+        Set-Bubble '我要先去撿肉乾！'
+        return
+    }
+    if ($script:isDragging -or $script:dogAct -eq 'drag' -or $script:dogAct -eq 'fling') {
+        Set-Bubble '先放我下來～'
+        return
+    }
+    if (-not (Test-DrinkReady)) {
+        Set-Bubble '水碗的圖片還沒準備好（可能還在從 OneDrive 下載），等一下再試試～' 80
+        return
+    }
+    if ($script:dogAct -eq 'sleep') {
+        # Hears the water: wakes up (head up, sits, yawns) and then drinks.
+        Stop-DogSleep (Get-RandomLine @('…？倒水的聲音！', '嗯…？有水喝？'))
+        $script:drinkAfterWake = $true
+        return
+    }
+    if ($script:dogAct -eq 'wake') {
+        $script:drinkAfterWake = $true
+        return
+    }
+    Start-DogDrink ''
+}
+
+function Get-DrinkFrameName([int]$t) {
+    # 喝水 as in the 樣板 of 2026-12-15 (60 ms ticks): the bowl grows (drinkin_00/01), a sniff (drink_02), 62 ticks of
+    # lapping (drink_00 tongue in the water / drink_01 mouth closed, 2 ticks each = about 4 laps a second: 5 laps,
+    # pause, 4 laps, pause, 4 laps), head up (drink_02), licks his lips (drink_03), the bowl shrinks away
+    # (drinkout_00..02), then a happy wag until drinkLen.
+    if ($t -lt 2) { return 'drinkin_00' }
+    if ($t -lt 4) { return 'drinkin_01' }
+    if ($t -lt 14) { return 'drink_02' }
+    if ($t -lt 76) {
+        $k = $t - 14
+        if (($k -ge 20 -and $k -lt 24) -or ($k -ge 40 -and $k -lt 46)) { return 'drink_01' }
+        if ($k -ge 46) { $k = $k - 46 } elseif ($k -ge 24) { $k = $k - 24 }
+        if (($k % 4) -lt 2) { return 'drink_00' }
+        return 'drink_01'
+    }
+    if ($t -lt 79) { return 'drink_02' }
+    if ($t -lt 95) { return 'drink_03' }
+    if ($t -lt 97) { return 'drinkout_00' }
+    if ($t -lt 99) { return 'drinkout_01' }
+    if ($t -lt 101) { return 'drinkout_02' }
+    return ('happy_0' + @(0, 1, 2, 1)[$t % 4])
+}
+
+function Update-DogThirst {
+    # Every 3 seconds: 口渴了? (see above)
+    $now = Get-Date
+    if ($now -lt $script:thirstNextAt) { return }
+    if (($now - $script:lastDrinkAt).TotalMinutes -lt $script:thirstyMinutes) { return }
+    if ($script:isNight -and $script:nightSleepEnabled) { return }
+    if ($script:isDragging -or [bool]$script:cms.Visible -or $script:jerkyState -ne '') { return }
+    if ($script:dogAct -ne '' -and $script:dogAct -ne 'chase') { return }
+    if (-not (Test-DrinkReady)) { return }
+    $script:thirstNextAt = $now.AddMinutes($script:thirstAgainMinutes)
+    $script:thirstSit = $false
+    $script:thirstSitTick = 0
+    $script:thirstMoving = $false
+    $script:thirstRun = $false
+    $script:moveTarget = $null
+    Start-DogAction 'thirst' 0 ''
+    if (-not $script:roamEnabled) { Set-DogThirstSit 0 }
+}
+
+function Set-DogThirstSit([int]$t) {
+    # There (or no walking): sits down facing the mouse pointer and asks for water.
+    $script:moveTarget = $null
+    $script:thirstMoving = $false
+    $script:thirstSit = $true
+    $script:thirstSitTick = $t
+    Set-DogFacingCursor
+    Set-Bubble (Get-RandomLine @('好渴喔…可以給我水嗎？（右鍵 → 餵水）', '小黑想喝水…（右鍵 → 餵水）')) 110
+}
+
+# -----------------------------------------------------------------------------
 # One tick of the current action
 # -----------------------------------------------------------------------------
 function Update-DogAction([int]$step, [bool]$menuOpen) {
     # Advances the current action and sets $script:offX / $script:offY (hop and sway, in design pixels).
-    if ($menuOpen -and (@('walk', 'run', 'summon', 'chase', 'fling', 'fetch') -contains $script:dogAct)) {
+    if ($menuOpen -and (@('walk', 'run', 'summon', 'chase', 'fling', 'fetch', 'thirst') -contains $script:dogAct)) {
         # The menu is open: he waits where he is, and so does his count.
         $script:offX = 0.0
         $script:offY = 0.0
@@ -2186,6 +2357,37 @@ function Update-DogAction([int]$step, [bool]$menuOpen) {
                 if ($k -eq 0 -and -not [string]::IsNullOrEmpty([string]$st[2])) { Set-Bubble ([string]$st[2]) }
             }
         }
+        'drink' {
+            # 喝水 (the pictures: Get-DrinkFrameName): a bubble while lapping and a thank-you at the end.
+            if ($t -ge 14 -and ($t - $step) -lt 14) { Set-Bubble '咕嚕咕嚕～' 40 }
+            if ($t -ge 101 -and ($t - $step) -lt 101) { Set-Bubble (Get-RandomLine @('好好喝！謝謝你～♥', '喝飽了～謝謝！')) 50 }
+        }
+        'thirst' {
+            # 口渴了: going to the mouse pointer (following it), then sitting and asking for thirstBegTicks.
+            $script:thirstMoving = $false
+            if (-not $script:thirstSit) {
+                if ($null -eq $script:moveTarget -or ($t % 8) -eq 0) { $script:moveTarget = Get-CursorSpot }
+                $w = [double]$script:form.Width
+                $dx = [double]$script:moveTarget.X - [double]$script:baseLocation.X
+                $dy = [double]$script:moveTarget.Y - [double]$script:baseLocation.Y
+                $dist = [Math]::Sqrt(($dx * $dx) + ($dy * $dy))
+                if ($dist -gt ($w * 2.5)) { $script:thirstRun = $true } elseif ($dist -lt ($w * 1.2)) { $script:thirstRun = $false }
+                $kind = 'walk'
+                if ($script:thirstRun) { $kind = 'run' }
+                if ((Step-DogMove (Get-MoveAmount $kind $step)) -or $t -gt 600) {
+                    Set-DogThirstSit $t
+                    break
+                }
+                $script:thirstMoving = $true
+                $script:thirstKind = $kind
+                if ($script:thirstRun) { $script:offY = Get-RunBob $t }
+                break
+            }
+            if (($t - $script:thirstSitTick) -ge $script:thirstBegTicks) {
+                Stop-DogAction
+                $t = 0
+            }
+        }
         'sit' { $script:offY = [Math]::Sin($script:clockTick / 12.0) * 0.8 }
         'lie' { $script:offY = [Math]::Sin($script:clockTick / 12.0) * 0.8 }
         'happy' {
@@ -2241,6 +2443,12 @@ function Update-DogAction([int]$step, [bool]$menuOpen) {
             }
         }
         'wake' {
+            if ($script:drinkAfterWake -and $t -ge 26) {
+                # Woken by 餵水: drinks right after the yawn.
+                Start-DogDrink ''
+                $t = 0
+                break
+            }
             if ($script:wakeHappy -and $t -ge 26 -and $t -lt 40) { $script:offY = [Math]::Abs([Math]::Sin(($t - 26) / 1.3)) * -9.0 }
         }
         'fling' {
@@ -2398,6 +2606,21 @@ function Get-DogFrameName {
             if ($null -eq $hit) { return 'jeat_sigh' }
             return ('jeat_' + [string]$hit[0][0])
         }
+        'drink' { return (Get-DrinkFrameName $t) }
+        'thirst' {
+            if ($script:thirstMoving) {
+                if ($script:thirstKind -eq 'run') { return (Get-RunFrameName $t) }
+                return (Get-WalkFrameName $t)
+            }
+            if ($script:thirstSit) {
+                # Sits down, then looks up at you and now and then licks his lips (the same pictures as waiting for the jerky).
+                $since = $t - $script:thirstSitTick
+                if ($since -lt 3) { return 'sit_00' }
+                if ((($since - 3) % 12) -lt 7) { return 'beg_00' }
+                return 'beg_01'
+            }
+            return 'stand_00'
+        }
         'sit' { return 'sit_00' }
         'lie' {
             if ($t -lt 4 -or $t -ge ($script:dogActLen - 4)) { return 'sit_00' }
@@ -2479,6 +2702,7 @@ function Update-SlowChecks {
         }
     }
     try { Update-DogMood } catch { Write-PetError '心情' $_ }
+    try { Update-DogThirst } catch { Write-PetError '口渴了' $_ }
     Update-BadPictures
     if (-not $script:isDragging) { Assert-OnScreen }
     if ($script:missingCount -gt 0 -and $script:clockTick -ge $script:nextFrameScan) {
@@ -2644,7 +2868,7 @@ function Show-AboutWindow {
         '‧左鍵點一下：摸摸小黑（睡著時會叫醒他）' + $nl +
         '‧左鍵拖曳：把小黑抱起來；快速放開會把他甩出去' + $nl +
         '‧滑鼠停在小黑身上：他會撒嬌，一直摸會翻肚肚' + $nl +
-        '‧右鍵：選單（動作、走動、設定）' + $nl +
+        '‧右鍵：選單（餵肉乾、餵水、動作、走動、設定）' + $nl +
         '‧左鍵點右下角的小黑圖示：叫小黑過來' + $nl + $nl +
         '不安裝任何東西、不改 Windows 設定；只有「檢查更新」時會連到 GitHub 下載小黑自己的檔案。'
     [void]$col.Controls.Add($info)
@@ -2756,6 +2980,16 @@ function Update-UpdWatch {
     if ($script:updMode -eq 'check' -or $script:updMode -eq 'download') {
         $script:updLast = Get-Date
         Save-PetSettings
+    }
+    if ($state -eq 'busy') {
+        # GitHub has had too many checks from this internet address (an office network): no error log, and the
+        # daily check tries again in 3 hours.
+        if ($script:updMode -eq 'check' -or $script:updMode -eq 'download') {
+            $script:updLast = (Get-Date).AddHours(-21)
+            Save-PetSettings
+        }
+        if ($script:updManual) { Set-Bubble 'GitHub 現在忙不過來（查的人太多了），等一下再試試～' 70 }
+        return
     }
     if ($state -eq 'uptodate') {
         if ($script:updManual) { Set-Bubble ('已經是最新版了（' + $script:appVersion + '）！汪～') 60 }
@@ -2966,6 +3200,16 @@ try {
     $script:fetchMoving = $false
     $script:fetchRun = $false
     $script:fetchKind = 'walk'
+    # 喝水
+    $script:drinkFrames = @('drinkin_00', 'drinkin_01', 'drink_00', 'drink_01', 'drink_02', 'drink_03', 'drinkout_00', 'drinkout_01', 'drinkout_02')
+    $script:lastDrinkAt = Get-Date
+    $script:thirstNextAt = Get-Date
+    $script:drinkAfterWake = $false
+    $script:thirstSit = $false
+    $script:thirstSitTick = 0
+    $script:thirstMoving = $false
+    $script:thirstRun = $false
+    $script:thirstKind = 'walk'
     $script:updProc = $null
     $script:updMode = ''
     $script:updManual = $false
@@ -3084,6 +3328,12 @@ try {
             $script:lastInteractTick = $script:clockTick
             Start-JerkyHold
         } catch { Write-PetError '餵肉乾' $_ }
+    })
+    $miWater = New-PetMenuItem '餵水' '碗裡裝水給小黑：他低頭舔水喝，喝完舔舔嘴（睡著時聽到倒水的聲音會醒來喝）。很久沒喝水，他會自己跑來跟你討水' 0x1F4A7 40 140 220
+    $miWater.Add_Click({
+        try {
+            Invoke-DogWater
+        } catch { Write-PetError '餵水' $_ }
     })
     $script:miSleep = New-PetMenuItem '睡覺' '讓小黑趴下來睡覺，睡到你叫醒他' 0x1F4A4 90 90 190
     $script:miSleep.Add_Click({
@@ -3273,7 +3523,7 @@ try {
         try { $script:form.Close() } catch { Write-PetError '結束' $_ }
     })
 
-    foreach ($it in @($script:miMood, $miJerky, (New-Object System.Windows.Forms.ToolStripSeparator), $script:miSleep, $script:miWake,
+    foreach ($it in @($script:miMood, $miJerky, $miWater, (New-Object System.Windows.Forms.ToolStripSeparator), $script:miSleep, $script:miWake,
             (New-Object System.Windows.Forms.ToolStripSeparator), $miActions, $miGo, $miSet, $miAbout,
             (New-Object System.Windows.Forms.ToolStripSeparator), $miQuit)) { [void]$cms.Items.Add($it) }
     foreach ($sub in @($miActions, $miGo, $miSet, $miSize, $miAbout)) {
